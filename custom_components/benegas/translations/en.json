@@ -1,0 +1,34 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Benegas account",
+        "data": { "email": "E-mail", "password": "Password" }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid credentials",
+      "cannot_connect": "Cannot connect to mijn.benegas.be",
+      "no_tank": "Logged in, but no tank data found"
+    },
+    "abort": { "already_configured": "This account is already configured" }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Benegas options",
+        "data": { "scan_interval": "Update interval (minutes)" }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "filling_level": { "name": "Filling level" },
+      "volume": { "name": "Content" },
+      "refill_possible": { "name": "Refill possible" },
+      "capacity": { "name": "Capacity" },
+      "max_filling_level": { "name": "Max filling level" },
+      "max_filling_quantity": { "name": "Max filling quantity" }
+    }
+  }
+}

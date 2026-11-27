@@ -1,0 +1,11 @@
+{
+  "domain": "benegas",
+  "name": "Benegas",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://mijn.benegas.be",
+  "integration_type": "device",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "1.0.0"
+}

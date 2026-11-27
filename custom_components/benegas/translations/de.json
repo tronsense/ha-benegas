@@ -1,0 +1,34 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Benegas-Konto",
+        "data": { "email": "E-Mail", "password": "Passwort" }
+      }
+    },
+    "error": {
+      "invalid_auth": "Zugangsdaten ungültig",
+      "cannot_connect": "Keine Verbindung zu mijn.benegas.be",
+      "no_tank": "Login ok, aber keine Tankdaten gefunden"
+    },
+    "abort": { "already_configured": "Dieses Konto ist bereits eingerichtet" }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Benegas-Optionen",
+        "data": { "scan_interval": "Abfrageintervall (Minuten)" }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "filling_level": { "name": "Füllstand" },
+      "volume": { "name": "Inhalt" },
+      "refill_possible": { "name": "Nachfüllbar" },
+      "capacity": { "name": "Kapazität" },
+      "max_filling_level": { "name": "Max. Füllgrad" },
+      "max_filling_quantity": { "name": "Max. Füllmenge" }
+    }
+  }
+}
