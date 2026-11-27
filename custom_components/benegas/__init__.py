@@ -19,7 +19,7 @@ type BenegasConfigEntry = ConfigEntry[BenegasCoordinator]
 
 async def async_setup_entry(hass: HomeAssistant, entry: BenegasConfigEntry) -> bool:
     # Eigene Session mit eigenem Cookie-Jar (nicht die geteilte HA-Session)
-    session = async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar())
+    session = async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar(quote_cookie=False))
     client = BenegasClient(session, entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD])
 
     coordinator = BenegasCoordinator(hass, entry, client)

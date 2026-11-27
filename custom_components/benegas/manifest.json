@@ -1,10 +1,9 @@
 {
   "domain": "benegas",
   "name": "Benegas",
-  "codeowners": ["@USER"],
+  "codeowners": [],
   "config_flow": true,
-  "documentation": "https://github.com/tronsense/ha-benegas",
-  "issue_tracker": "https://github.com/tronsense/ha-benegas/issues",
+  "documentation": "https://mijn.benegas.be",
   "integration_type": "device",
   "iot_class": "cloud_polling",
   "requirements": [],

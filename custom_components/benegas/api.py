@@ -26,7 +26,18 @@ class BenegasAuthError(BenegasError):
 
 
 class BenegasParseError(BenegasError):
-    """<switch-location> nicht im HTML gefunden."""
+    """<switch-location> nicht im HTML gefunden. Enthält die empfangenen Seiten."""
+
+    def __init__(self, msg: str, pages: list[tuple[str, int, str, str]] | None = None) -> None:
+        super().__init__(msg)
+        self.pages = pages or []
+
+
+def dump_pages(path: str, pages: list[tuple[str, int, str, str]]) -> None:
+    """Empfangene Seiten in eine Datei schreiben (blockierend -> Executor)."""
+    with open(path, "w", encoding="utf-8") as fh:
+        for step, status, url, body in pages:
+            fh.write(f"<!-- ===== {step} | HTTP {status} | {url} ===== -->\n{body}\n\n")
 
 
 class _LocationParser(HTMLParser):
@@ -45,6 +56,19 @@ class _LocationParser(HTMLParser):
                 return
 
 
+def _debug(step: str, resp: aiohttp.ClientResponse, body: str) -> None:
+    _LOGGER.debug(
+        "%s: HTTP %s, URL=%s, Redirects=%s, Content-Type=%s, switch-location=%s, Body[:1500]=%s",
+        step,
+        resp.status,
+        resp.url,
+        [str(h.url) for h in resp.history],
+        resp.headers.get("Content-Type"),
+        "switch-location" in body,
+        body[:1500],
+    )
+
+
 def _parse_location(html: str) -> dict[str, Any] | None:
     parser = _LocationParser()
     parser.feed(html)
@@ -52,7 +76,8 @@ def _parse_location(html: str) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(parser.location_data)
-    except ValueError:
+    except ValueError as err:
+        _LOGGER.debug("location-data kein gültiges JSON: %s / %s", err, parser.location_data[:500])
         return None
     return data if isinstance(data, dict) else None
 
@@ -72,6 +97,7 @@ class BenegasClient:
     async def async_fetch(self) -> dict[str, Any]:
         """Login durchführen und location-data zurückgeben."""
         self._session.cookie_jar.clear()
+        pages: list[tuple[str, int, str, str]] = []
         base_headers = {"User-Agent": USER_AGENT}
 
         try:
@@ -101,6 +127,8 @@ class BenegasClient:
                     raise BenegasAuthError(f"Login abgelehnt (HTTP {resp.status})")
                 resp.raise_for_status()
                 html = await resp.text()
+                _debug("Login-POST", resp, html)
+                pages.append(("Login-POST", resp.status, str(resp.url), html))
 
             data = _parse_location(html)
 
@@ -110,9 +138,12 @@ class BenegasClient:
                     f"{BASE_URL}/", headers=base_headers, timeout=_TIMEOUT
                 ) as resp:
                     resp.raise_for_status()
+                    html = await resp.text()
+                    _debug("Dashboard-GET", resp, html)
+                    pages.append(("Dashboard-GET", resp.status, str(resp.url), html))
                     if str(resp.url).rstrip("/").endswith("/login"):
                         raise BenegasAuthError("Nach Login wieder auf /login umgeleitet")
-                    data = _parse_location(await resp.text())
+                    data = _parse_location(html)
 
         except aiohttp.ClientError as err:
             raise BenegasError(f"Verbindungsfehler: {err}") from err
@@ -120,5 +151,5 @@ class BenegasClient:
             raise BenegasError("Timeout") from err
 
         if data is None:
-            raise BenegasParseError("<switch-location> nicht gefunden")
+            raise BenegasParseError("<switch-location> nicht gefunden", pages)
         return data
