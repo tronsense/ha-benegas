@@ -14,3 +14,7 @@ USER_AGENT = (
 DEFAULT_SCAN_INTERVAL = 360
 MIN_SCAN_INTERVAL = 30
 MAX_SCAN_INTERVAL = 1440
+
+# Benegas leitet nach dem Login auf /verwerken um, solange Daten aufbereitet werden
+PROCESSING_RETRIES = 6
+PROCESSING_DELAY = 5  # Sekunden

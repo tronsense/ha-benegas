@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from html.parser import HTMLParser
@@ -11,7 +12,7 @@ from urllib.parse import unquote
 import aiohttp
 from yarl import URL
 
-from .const import BASE_URL, LOGIN_URL, USER_AGENT
+from .const import BASE_URL, LOGIN_URL, PROCESSING_DELAY, PROCESSING_RETRIES, USER_AGENT
 
 _LOGGER = logging.getLogger(__name__)
 _TIMEOUT = aiohttp.ClientTimeout(total=30)
@@ -82,68 +83,97 @@ def _parse_location(html: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _path(url: str) -> str:
+    return URL(url).path.rstrip("/")
+
+
+def _is_login(url: str) -> bool:
+    return _path(url).endswith("/login")
+
+
+def _is_processing(url: str) -> bool:
+    return _path(url).endswith("/verwerken")
+
+
 class BenegasClient:
-    """Holt die Tankdaten. Jede Abfrage macht einen frischen Login."""
+    """Holt die Tankdaten. Nutzt vorhandene Session-Cookies, loggt nur bei Bedarf neu ein."""
 
     def __init__(self, session: aiohttp.ClientSession, email: str, password: str) -> None:
         self._session = session
         self._email = email
         self._password = password
+        self._headers = {"User-Agent": USER_AGENT}
 
     def _xsrf_token(self) -> str | None:
         cookie = self._session.cookie_jar.filter_cookies(URL(BASE_URL)).get("XSRF-TOKEN")
         return unquote(cookie.value) if cookie else None
 
-    async def async_fetch(self) -> dict[str, Any]:
-        """Login durchführen und location-data zurückgeben."""
+    async def _get(self, step: str, url: str, pages: list) -> tuple[str, str]:
+        async with self._session.get(url, headers=self._headers, timeout=_TIMEOUT) as resp:
+            resp.raise_for_status()
+            html = await resp.text()
+            _debug(step, resp, html)
+            pages.append((step, resp.status, str(resp.url), html))
+            return str(resp.url), html
+
+    async def _dashboard(self, pages: list) -> tuple[str, dict[str, Any] | None]:
+        """Dashboard laden; wartet, solange Benegas auf /verwerken umleitet."""
+        url, html = await self._get("Dashboard-GET", f"{BASE_URL}/", pages)
+        for attempt in range(PROCESSING_RETRIES):
+            if not _is_processing(url):
+                break
+            _LOGGER.debug("Benegas verarbeitet noch, Versuch %s/%s", attempt + 1, PROCESSING_RETRIES)
+            await asyncio.sleep(PROCESSING_DELAY)
+            url, html = await self._get(f"Dashboard-Retry-{attempt + 1}", f"{BASE_URL}/", pages)
+        return url, _parse_location(html)
+
+    async def _login(self, pages: list) -> None:
         self._session.cookie_jar.clear()
-        pages: list[tuple[str, int, str, str]] = []
-        base_headers = {"User-Agent": USER_AGENT}
+        await self._get("Login-GET", LOGIN_URL, pages)
+
+        token = self._xsrf_token()
+        if not token:
+            raise BenegasError("XSRF-TOKEN Cookie nicht gefunden")
+
+        headers = {
+            **self._headers,
+            "Accept": "application/json, text/plain, */*",
+            "Origin": BASE_URL,
+            "Referer": LOGIN_URL,
+            "X-Requested-With": "XMLHttpRequest",
+            "X-XSRF-TOKEN": token,
+        }
+        payload = {"email": self._email, "password": self._password, "remember": True}
+        async with self._session.post(
+            LOGIN_URL, json=payload, headers=headers, timeout=_TIMEOUT
+        ) as resp:
+            if resp.status in (401, 403, 419, 422):
+                raise BenegasAuthError(f"Login abgelehnt (HTTP {resp.status})")
+            resp.raise_for_status()
+            body = await resp.text()
+            _debug("Login-POST", resp, body)
+            pages.append(("Login-POST", resp.status, str(resp.url), body))
 
         try:
-            # 1) Loginseite laden -> XSRF-TOKEN Cookie
-            async with self._session.get(LOGIN_URL, headers=base_headers, timeout=_TIMEOUT) as resp:
-                resp.raise_for_status()
-                await resp.read()
+            result = json.loads(body)
+        except ValueError:
+            result = {}
+        if isinstance(result, dict) and result.get("two_factor"):
+            raise BenegasError("2FA ist im Benegas-Konto aktiv – wird nicht unterstützt")
 
-            token = self._xsrf_token()
-            if not token:
-                raise BenegasError("XSRF-TOKEN Cookie nicht gefunden")
+    async def async_fetch(self) -> dict[str, Any]:
+        """Tankdaten (location-data) holen."""
+        pages: list[tuple[str, int, str, str]] = []
+        try:
+            # 1) Bestehende Session (remember-Cookie) versuchen -> kein Login nötig
+            url, data = await self._dashboard(pages)
 
-            # 2) Login
-            headers = {
-                **base_headers,
-                "Accept": "application/json, text/plain, */*",
-                "Origin": BASE_URL,
-                "Referer": LOGIN_URL,
-                "X-Requested-With": "XMLHttpRequest",
-                "X-XSRF-TOKEN": token,
-            }
-            payload = {"email": self._email, "password": self._password, "remember": True}
-            async with self._session.post(
-                LOGIN_URL, json=payload, headers=headers, timeout=_TIMEOUT
-            ) as resp:
-                if resp.status in (401, 403, 419, 422):
-                    raise BenegasAuthError(f"Login abgelehnt (HTTP {resp.status})")
-                resp.raise_for_status()
-                html = await resp.text()
-                _debug("Login-POST", resp, html)
-                pages.append(("Login-POST", resp.status, str(resp.url), html))
-
-            data = _parse_location(html)
-
-            # 3) Fallback: Dashboard direkt laden, falls der Login kein HTML lieferte
-            if data is None:
-                async with self._session.get(
-                    f"{BASE_URL}/", headers=base_headers, timeout=_TIMEOUT
-                ) as resp:
-                    resp.raise_for_status()
-                    html = await resp.text()
-                    _debug("Dashboard-GET", resp, html)
-                    pages.append(("Dashboard-GET", resp.status, str(resp.url), html))
-                    if str(resp.url).rstrip("/").endswith("/login"):
-                        raise BenegasAuthError("Nach Login wieder auf /login umgeleitet")
-                    data = _parse_location(html)
+            # 2) Nur wenn nicht eingeloggt: Login und erneut versuchen
+            if data is None and _is_login(url):
+                await self._login(pages)
+                url, data = await self._dashboard(pages)
+                if data is None and _is_login(url):
+                    raise BenegasAuthError("Nach Login wieder auf /login umgeleitet")
 
         except aiohttp.ClientError as err:
             raise BenegasError(f"Verbindungsfehler: {err}") from err
@@ -151,5 +181,5 @@ class BenegasClient:
             raise BenegasError("Timeout") from err
 
         if data is None:
-            raise BenegasParseError("<switch-location> nicht gefunden", pages)
+            raise BenegasParseError(f"<switch-location> nicht gefunden (zuletzt {url})", pages)
         return data
