@@ -27,18 +27,7 @@ class BenegasAuthError(BenegasError):
 
 
 class BenegasParseError(BenegasError):
-    """<switch-location> nicht im HTML gefunden. Enthält die empfangenen Seiten."""
-
-    def __init__(self, msg: str, pages: list[tuple[str, int, str, str]] | None = None) -> None:
-        super().__init__(msg)
-        self.pages = pages or []
-
-
-def dump_pages(path: str, pages: list[tuple[str, int, str, str]]) -> None:
-    """Empfangene Seiten in eine Datei schreiben (blockierend -> Executor)."""
-    with open(path, "w", encoding="utf-8") as fh:
-        for step, status, url, body in pages:
-            fh.write(f"<!-- ===== {step} | HTTP {status} | {url} ===== -->\n{body}\n\n")
+    """<switch-location> nicht im HTML gefunden."""
 
 
 class _LocationParser(HTMLParser):
@@ -57,19 +46,6 @@ class _LocationParser(HTMLParser):
                 return
 
 
-def _debug(step: str, resp: aiohttp.ClientResponse, body: str) -> None:
-    _LOGGER.debug(
-        "%s: HTTP %s, URL=%s, Redirects=%s, Content-Type=%s, switch-location=%s, Body[:1500]=%s",
-        step,
-        resp.status,
-        resp.url,
-        [str(h.url) for h in resp.history],
-        resp.headers.get("Content-Type"),
-        "switch-location" in body,
-        body[:1500],
-    )
-
-
 def _parse_location(html: str) -> dict[str, Any] | None:
     parser = _LocationParser()
     parser.feed(html)
@@ -77,8 +53,7 @@ def _parse_location(html: str) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(parser.location_data)
-    except ValueError as err:
-        _LOGGER.debug("location-data kein gültiges JSON: %s / %s", err, parser.location_data[:500])
+    except ValueError:
         return None
     return data if isinstance(data, dict) else None
 
@@ -108,28 +83,24 @@ class BenegasClient:
         cookie = self._session.cookie_jar.filter_cookies(URL(BASE_URL)).get("XSRF-TOKEN")
         return unquote(cookie.value) if cookie else None
 
-    async def _get(self, step: str, url: str, pages: list) -> tuple[str, str]:
+    async def _get(self, url: str) -> tuple[str, str]:
         async with self._session.get(url, headers=self._headers, timeout=_TIMEOUT) as resp:
             resp.raise_for_status()
-            html = await resp.text()
-            _debug(step, resp, html)
-            pages.append((step, resp.status, str(resp.url), html))
-            return str(resp.url), html
+            return str(resp.url), await resp.text()
 
-    async def _dashboard(self, pages: list) -> tuple[str, dict[str, Any] | None]:
+    async def _dashboard(self) -> tuple[str, dict[str, Any] | None]:
         """Dashboard laden; wartet, solange Benegas auf /verwerken umleitet."""
-        url, html = await self._get("Dashboard-GET", f"{BASE_URL}/", pages)
-        for attempt in range(PROCESSING_RETRIES):
+        url, html = await self._get(f"{BASE_URL}/")
+        for _ in range(PROCESSING_RETRIES):
             if not _is_processing(url):
                 break
-            _LOGGER.debug("Benegas verarbeitet noch, Versuch %s/%s", attempt + 1, PROCESSING_RETRIES)
             await asyncio.sleep(PROCESSING_DELAY)
-            url, html = await self._get(f"Dashboard-Retry-{attempt + 1}", f"{BASE_URL}/", pages)
+            url, html = await self._get(f"{BASE_URL}/")
         return url, _parse_location(html)
 
-    async def _login(self, pages: list) -> None:
+    async def _login(self) -> None:
         self._session.cookie_jar.clear()
-        await self._get("Login-GET", LOGIN_URL, pages)
+        await self._get(LOGIN_URL)
 
         token = self._xsrf_token()
         if not token:
@@ -151,8 +122,6 @@ class BenegasClient:
                 raise BenegasAuthError(f"Login abgelehnt (HTTP {resp.status})")
             resp.raise_for_status()
             body = await resp.text()
-            _debug("Login-POST", resp, body)
-            pages.append(("Login-POST", resp.status, str(resp.url), body))
 
         try:
             result = json.loads(body)
@@ -163,15 +132,14 @@ class BenegasClient:
 
     async def async_fetch(self) -> dict[str, Any]:
         """Tankdaten (location-data) holen."""
-        pages: list[tuple[str, int, str, str]] = []
         try:
             # 1) Bestehende Session (remember-Cookie) versuchen -> kein Login nötig
-            url, data = await self._dashboard(pages)
+            url, data = await self._dashboard()
 
             # 2) Nur wenn nicht eingeloggt: Login und erneut versuchen
             if data is None and _is_login(url):
-                await self._login(pages)
-                url, data = await self._dashboard(pages)
+                await self._login()
+                url, data = await self._dashboard()
                 if data is None and _is_login(url):
                     raise BenegasAuthError("Nach Login wieder auf /login umgeleitet")
 
@@ -181,5 +149,5 @@ class BenegasClient:
             raise BenegasError("Timeout") from err
 
         if data is None:
-            raise BenegasParseError(f"<switch-location> nicht gefunden (zuletzt {url})", pages)
+            raise BenegasParseError(f"<switch-location> nicht gefunden ({url})")
         return data

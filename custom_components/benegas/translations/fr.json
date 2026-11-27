@@ -1,0 +1,34 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Compte Benegas",
+        "data": { "email": "E-mail", "password": "Mot de passe" }
+      }
+    },
+    "error": {
+      "invalid_auth": "Identifiants invalides",
+      "cannot_connect": "Impossible de se connecter à mijn.benegas.be",
+      "no_tank": "Connexion réussie, mais aucune donnée de citerne trouvée"
+    },
+    "abort": { "already_configured": "Ce compte est déjà configuré" }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options Benegas",
+        "data": { "scan_interval": "Intervalle de mise à jour (minutes)" }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "filling_level": { "name": "Niveau de remplissage" },
+      "volume": { "name": "Contenu" },
+      "refill_possible": { "name": "Remplissage possible" },
+      "capacity": { "name": "Capacité" },
+      "max_filling_level": { "name": "Niveau de remplissage max." },
+      "max_filling_quantity": { "name": "Quantité de remplissage max." }
+    }
+  }
+}

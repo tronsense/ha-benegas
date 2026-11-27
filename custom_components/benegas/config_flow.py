@@ -12,13 +12,7 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFl
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_SCAN_INTERVAL
 from homeassistant.core import callback
 
-from .api import (
-    BenegasAuthError,
-    BenegasClient,
-    BenegasError,
-    BenegasParseError,
-    dump_pages,
-)
+from .api import BenegasAuthError, BenegasClient, BenegasError, BenegasParseError
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,14 +46,8 @@ class BenegasConfigFlow(ConfigFlow, domain=DOMAIN):
             except BenegasAuthError:
                 errors["base"] = "invalid_auth"
             except BenegasParseError as err:
+                _LOGGER.warning("Benegas: %s", err)
                 errors["base"] = "no_tank"
-                path = self.hass.config.path("benegas_debug.html")
-                await self.hass.async_add_executor_job(dump_pages, path, err.pages)
-                _LOGGER.warning(
-                    "Benegas: keine Tankdaten gefunden, Antworten gespeichert in %s (%s)",
-                    path,
-                    ", ".join(f"{s} HTTP {c} {u}" for s, c, u, _ in err.pages),
-                )
             except BenegasError as err:
                 _LOGGER.warning("Benegas: %s", err)
                 errors["base"] = "cannot_connect"
